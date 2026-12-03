@@ -24,14 +24,23 @@ export async function GET(request) {
 
   const selectCols = 'id, creator_id, position, player_id, rank, players(name, position, team, espn_id, sleeper_id)';
 
-  const [{ data, error }, { data: tierRows, error: tierError }, { data: noteRow, error: noteError }] = await Promise.all([
+  const [
+    { data, error },
+    { data: tierRows, error: tierError },
+    { data: noteRow, error: noteError },
+    { data: lockRow, error: lockError },
+  ] = await Promise.all([
     supabase().from('ros_rankings').select(selectCols).eq('creator_id', creator_id).order('rank'),
     supabase().from('ros_ranking_tiers').select('position, tiers').eq('creator_id', creator_id),
     supabase().from('ros_rankings_notes').select('note').eq('creator_id', creator_id).maybeSingle(),
+    supabase().from('ros_rankings_locks').select('locked').eq('creator_id', creator_id).maybeSingle(),
   ]);
   if (error) return Response.json({ error: error.message }, { status: 500 });
   if (tierError) return Response.json({ error: tierError.message }, { status: 500 });
   if (noteError) return Response.json({ error: noteError.message }, { status: 500 });
+  // Non-fatal: a failed lock lookup (e.g. before the ros_rankings_locks
+  // migration has run) just means "unlocked" rather than breaking the list.
+  if (lockError) console.error('[ros-rankings] lock lookup failed:', lockError.message);
 
   const positions = emptyPositionMap();
   for (const row of data || []) positions[row.position]?.push(row);
@@ -39,7 +48,7 @@ export async function GET(request) {
   const tiers = emptyTiersMap();
   for (const row of tierRows || []) tiers[row.position] = row.tiers || [];
 
-  return Response.json({ positions, tiers, note: noteRow?.note || '' });
+  return Response.json({ positions, tiers, note: noteRow?.note || '', locked: lockRow?.locked || false });
 }
 
 export async function POST(request) {
@@ -110,4 +119,42 @@ export async function POST(request) {
   }
 
   return Response.json({ ok: true });
+}
+
+// Toggle "Lock for editing" — while locked, the public page shows
+// "Rankings in progress" instead of this creator's ROS list.
+export async function PATCH(request) {
+  const authHeader = request.headers.get('Authorization');
+  const token = authHeader?.replace('Bearer ', '');
+  if (!token) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const { data: { user }, error: authError } = await supabase().auth.getUser(token);
+  if (authError || !user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const { creator_id, locked } = await request.json();
+  if (!creator_id || typeof locked !== 'boolean') {
+    return Response.json({ error: 'creator_id and a boolean locked are required' }, { status: 400 });
+  }
+
+  const { data: profile } = await supabase()
+    .from('profiles')
+    .select('creator_id, role')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  const isOwner = profile?.creator_id === creator_id;
+  const isAdmin = profile?.role === 'admin';
+  if (!isOwner && !isAdmin) {
+    return Response.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const { error } = await supabase()
+    .from('ros_rankings_locks')
+    .upsert(
+      { creator_id, locked, updated_at: new Date().toISOString() },
+      { onConflict: 'creator_id' }
+    );
+  if (error) return Response.json({ error: error.message }, { status: 500 });
+
+  return Response.json({ ok: true, locked });
 }

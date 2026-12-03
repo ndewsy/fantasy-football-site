@@ -465,6 +465,9 @@ export default function Home() {
   const rosRows = rosRankingsData[activeCreator]?.positions?.[rosPosition] || [];
   const rosTiers = rosRankingsData[activeCreator]?.tiers?.[rosPosition] || [];
   const rosNote = rosRankingsData[activeCreator]?.note || "";
+  // Creator has locked their ROS list for editing — hide it from visitors
+  // (dashboard users still see it), same as the format lock above.
+  const isRosLocked = !isDashboardUser && !!rosRankingsData[activeCreator]?.locked;
   // team -> { opponent, homeAway } for whichever week is selected — BYE if
   // a team has no game that week.
   const weeklyMatchups = useMemo(() => Object.fromEntries(
@@ -1325,13 +1328,19 @@ export default function Home() {
               className="mb-5 !justify-start"
             />
 
-            {rosNote && (
+            {rosNote && !isRosLocked && (
               <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-5">
                 <p className="text-xs text-amber-700 whitespace-pre-wrap">{rosNote}</p>
               </div>
             )}
 
-            {rosRows.length === 0 ? (
+            {isRosLocked ? (
+              <div className="bg-card/70 backdrop-blur-md rounded-xl border border-amber-200 shadow-lg py-16 text-center px-6">
+                <p className="text-2xl mb-3">🔄</p>
+                <p className="text-ink font-semibold mb-1">Rankings in progress</p>
+                <p className="text-gray-500 text-sm">This creator is currently updating their ROS rankings. Check back soon.</p>
+              </div>
+            ) : rosRows.length === 0 ? (
               <p className="text-sm text-gray-400 text-center py-12">
                 {rosPosition} Rankings coming soon.
               </p>

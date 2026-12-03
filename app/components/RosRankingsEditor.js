@@ -38,6 +38,8 @@ export default function RosRankingsEditor({ creatorId, creatorLabel }) {
   const [noteSavedAt, setNoteSavedAt] = useState(null);
   const [search, setSearch] = useState("");
   const [token, setToken] = useState(null);
+  const [locked, setLocked] = useState(false);
+  const [lockSaving, setLockSaving] = useState(false);
   const dragIndex = useRef(null);
   const dragTierRank = useRef(null);
   // True right after rows/tiers were just set from a fetch (not a user
@@ -119,6 +121,7 @@ export default function RosRankingsEditor({ creatorId, creatorLabel }) {
         const savedTiers = d?.tiers?.[position];
         setTiers(savedTiers && savedTiers.length > 0 ? savedTiers : [1]);
         setNote(d?.note || "");
+        setLocked(!!d?.locked);
         setSavedAt(null);
         setNoteSavedAt(null);
       })
@@ -209,6 +212,29 @@ export default function RosRankingsEditor({ creatorId, creatorLabel }) {
     }
   }
 
+  // "Lock for editing" — same idea as the format lock on the archived
+  // rankings: while locked, the public page shows "Rankings in progress"
+  // instead of this list, so a big reshuffle isn't seen half-done. Edits
+  // still autosave as normal. Covers all positions (one ROS list per creator).
+  async function toggleLock() {
+    if (!token || !creatorId || lockSaving) return;
+    const next = !locked;
+    setLocked(next);
+    setLockSaving(true);
+    try {
+      const res = await fetch("/api/ros-rankings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ creator_id: creatorId, locked: next }),
+      });
+      if (!res.ok) setLocked(!next);
+    } catch {
+      setLocked(!next);
+    } finally {
+      setLockSaving(false);
+    }
+  }
+
   // Native HTML5 drag-and-drop, same pattern as WeeklyRankingsEditor —
   // reorders rows live as you drag over them; the autosave effect above
   // persists it, same as the ▲/▼ buttons.
@@ -283,7 +309,27 @@ export default function RosRankingsEditor({ creatorId, creatorLabel }) {
           <h3 className="font-bold text-ink">ROS Rankings{creatorLabel ? ` — ${creatorLabel}` : ""}</h3>
           <p className="text-xs text-gray-400">Order sets rank within each position. One continuously-updated list for the rest of the season — no week to switch between.</p>
         </div>
+        <button
+          type="button"
+          onClick={toggleLock}
+          disabled={lockSaving || loading}
+          title={locked
+            ? "Public page shows \"Rankings in progress\" for all positions. Click to publish again."
+            : "Hide your ROS rankings from the public page while you rework them."}
+          className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg font-medium transition-colors border shrink-0 disabled:opacity-60 ${
+            locked
+              ? "bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100"
+              : "bg-card/60 backdrop-blur-sm text-gray-500 hover:text-gray-700 border-card/70 hover:bg-card/80"
+          }`}
+        >
+          {locked ? "🔒 Under Review" : "🔓 Lock for editing"}
+        </button>
       </div>
+      {locked && (
+        <p className="-mt-2 mb-4 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          Locked: visitors see &ldquo;Rankings in progress&rdquo; instead of your ROS rankings (all positions). Your edits still save. Unlock to publish them.
+        </p>
+      )}
 
       <div className="mb-5">
         <label className="block text-xs font-semibold text-gray-500 mb-1.5">
